@@ -62,7 +62,7 @@ jobs:
                   c = b.new_context()
                   url = 'https://creator.douyin.com/'
                   chat = url + 'creator-micro/data/following/chat'
-                  for label, endpoint in [('home', url), ('chat', chat)]:
+                  for label, endpoint in [('chat', chat), ('web', 'https://www.douyin.com/chat')]:
                       if label == 'chat':
                           c.add_cookies(user['cookies'])
                           print('Session cookie present:', any(x['name'] in ('sessionid','sessionid_ss') for x in c.cookies(chat)))
@@ -77,13 +77,21 @@ jobs:
                           print('Load complete')
                       except Exception as e:
                           print('Navigation:',type(e).__name__,re.findall('net::ERR_[A-Z_]+',str(e))[:1])
-                      time.sleep(6)
+                      time.sleep(16)
                       try:
                           body=page.locator('body').inner_text(timeout=4000)
                           print('Expected route:',page.url.split('?')[0]==endpoint,'Login prompt:',any(x in body for x in ['扫码登录','验证码登录','登录抖音']),'Verification:',any(x in body for x in ['安全验证','完成验证','访问受限']),'Empty:',not body.strip())
                       except Exception:
                           print('Body unavailable')
                           continue
+                      print('Frames:',len(page.frames),'Body length:',len(body),'Target text matches:',sum(n in body for n in targets))
+                      for f in page.frames[:6]:
+                          try:
+                              txt=f.locator('body').inner_text(timeout=2000)
+                              terms='登录 扫码 验证 消息管理 私信管理 好友 朋友 粉丝 关注 互关 联系人 会话 消息 暂无 搜索 加载 失败 刷新 访问 受限 异常 版本 升级 下线 迁移 网络 无权限 权限 404 不存在 创作者中心 重新 绑定 安全 账号 同意'.split()
+                              print('Page indicators:',[word for word in terms if word in txt], 'Items:',f.locator('li').count(),'Matched:',sum(n in txt for n in targets))
+                          except Exception:
+                              print('Frame unavailable')
                       if label=='chat':
                           tab=page.locator('xpath=//*[@id="sub-app"]/div/div/div[1]/div[2]')
                           print('Original tab visible:',tab.first.is_visible())
