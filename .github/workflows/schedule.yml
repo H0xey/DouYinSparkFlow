@@ -73,11 +73,11 @@ jobs:
                       try:
                           page.goto(endpoint, wait_until='domcontentloaded',timeout=30000)
                           print('DOM ready')
-                          page.wait_for_load_state('load',timeout=12000)
+                          page.locator('.conversationConversationItemtitle').first.wait_for(timeout=35000)
                           print('Load complete')
                       except Exception as e:
                           print('Navigation:',type(e).__name__,re.findall('net::ERR_[A-Z_]+',str(e))[:1])
-                      time.sleep(16)
+                      time.sleep(3)
                       try:
                           body=page.locator('body').inner_text(timeout=4000)
                           print('Expected route:',page.url.split('?')[0]==endpoint,'Login prompt:',any(x in body for x in ['扫码登录','验证码登录','登录抖音']),'Verification:',any(x in body for x in ['安全验证','完成验证','访问受限']),'Empty:',not body.strip())
@@ -98,7 +98,14 @@ jobs:
                           print('Unique visible labels:',len(unique))
                           if unique:
                               print('Row structure:',unique[0].evaluate('''el=>{let out=[];for(let i=0;i<7&&el;i++,el=el.parentElement)out.push([el.tagName,Array.from(el.classList).filter(c=>/^[a-zA-Z_-]{1,50}$/.test(c)).slice(0,3)]);return out}'''))
-                          print('Editors:',page.locator('textarea,[contenteditable=true]').count())
+                          rows=page.locator('.conversationConversationItemtitle')
+                          names=rows.all_inner_texts()
+                          chosen=next(n for n in user['targets'] if names.count(n)==1)
+                          print('Exact rows:',sum(names.count(n)==1 for n in targets))
+                          rows.nth(names.index(chosen)).click()
+                          time.sleep(5)
+                          for item in (page.get_by_text(chosen,exact=True).all()+page.locator('textarea,[contenteditable=true],input:visible').all())[:10]:
+                              print('Detail:',item.evaluate('''el=>{let out=[];for(let i=0;i<5&&el;i++,el=el.parentElement)out.push([el.tagName,Array.from(el.classList).filter(c=>/^[a-zA-Z_-]{1,50}$/.test(c)).slice(0,3)]);return out}'''))
                           print('Mutual label count:',page.get_by_text('互关',exact=True).count())
                           tab=page.locator('xpath=//*[@id="sub-app"]/div/div/div[1]/div[2]')
                           print('Original tab visible:',tab.first.is_visible())
