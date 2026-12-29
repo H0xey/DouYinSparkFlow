@@ -31,7 +31,9 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: playwright install chromium --with-deps --only-shell
+      - name: Check browser availability
+        timeout-minutes: 2
+        run: command -v google-chrome || playwright install chromium --only-shell
       - name: Configure literature and poetry
         shell: python
         run: |
@@ -56,7 +58,7 @@ jobs:
           MODE: ${{ github.event_name == 'schedule' && 'daily' || inputs.diagnose && 'check' || inputs.fire && 'fire' || 'daily' }}
         shell: python
         run: |
-          import json, os, re, sys, time, hashlib, hmac
+          import json, os, re, sys, time, hashlib, hmac, shutil
           from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright, expect
           from pathlib import Path
@@ -82,7 +84,7 @@ jobs:
                   return hmac.digest(key,('spark-profile-v2:'+value).encode(),'sha256').hex()[:32]
               print('Mode:',mode,flush=True)
               with sync_playwright() as p:
-                  browser=p.chromium.launch()
+                  browser=p.chromium.launch(channel='chrome' if shutil.which('google-chrome') else None)
                   ctx=browser.new_context()
                   ctx.add_cookies(user['cookies'])
                   page=ctx.new_page()
