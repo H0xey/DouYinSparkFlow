@@ -98,7 +98,13 @@ jobs:
                   def send_checked(current):
                       expect(header).to_have_text(current,timeout=7000)
                       expect(editor).to_be_editable(timeout=7000)
-                      if mode=='check': return
+                      if mode=='check':
+                          print('Editor structure:',editor.evaluate("""el => [...el.querySelectorAll('*')].slice(0,14).map(x=>({
+                            tag:x.tagName, classes:[...x.classList].filter(c=>/^[a-zA-Z_-]{1,64}$/.test(c)),
+                            keys:x.getAttributeNames().filter(k=>/^(data-|aria-|contenteditable|role)/.test(k)),
+                            editable:x.getAttribute('contenteditable'), len:x.textContent.trim().length
+                          }))"""),flush=True)
+                          return
                       if mode=='fire':
                           message='🔥'
                       elif mode=='daily':
