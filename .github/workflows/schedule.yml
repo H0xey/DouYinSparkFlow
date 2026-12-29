@@ -2,6 +2,10 @@ name: DouYin Spark Flow Schedule Run
 on:
   workflow_dispatch:
     inputs:
+      diagnose:
+        description: '只读诊断，不发送消息'
+        type: boolean
+        default: true
       fire:
         description: '本次只发送一个 🔥'
         type: boolean
@@ -40,7 +44,64 @@ jobs:
           if error not in src:
               raise RuntimeError('Review updated quote handler')
           api.write_text(src.replace(error, 'raise RuntimeError("Quote unavailable") from e'))
+      - name: Read-only connection check
+        if: inputs.diagnose == true
+        env:
+          USER_DATA: ${{ secrets.USER_DATA }}
+        shell: python
+        run: |
+          import json, os, re, sys, time
+          from playwright.sync_api import sync_playwright
+          sys.tracebacklimit = 0
+          def check():
+              user, = json.loads(os.environ.pop('USER_DATA'))
+              targets = set(user['targets'])
+              print('Distinct targets:', len(targets), flush=True)
+              with sync_playwright() as p:
+                  b = p.chromium.launch()
+                  c = b.new_context()
+                  url = 'https://creator.douyin.com/'
+                  chat = url + 'creator-micro/data/following/chat'
+                  for label, endpoint in [('home', url), ('chat', chat)]:
+                      if label == 'chat':
+                          c.add_cookies(user['cookies'])
+                          print('Session cookie present:', any(x['name'] in ('sessionid','sessionid_ss') for x in c.cookies(chat)))
+                      page = c.new_page()
+                      page.set_default_timeout(8000)
+                      page.on('response', lambda r: print('document HTTP',r.status) if r.request.is_navigation_request() and r.frame == page.main_frame else None)
+                      print('Checking',label,flush=True)
+                      try:
+                          page.goto(endpoint, wait_until='domcontentloaded',timeout=30000)
+                          print('DOM ready')
+                          page.wait_for_load_state('load',timeout=12000)
+                          print('Load complete')
+                      except Exception as e:
+                          print('Navigation:',type(e).__name__,re.findall('net::ERR_[A-Z_]+',str(e))[:1])
+                      time.sleep(6)
+                      try:
+                          body=page.locator('body').inner_text(timeout=4000)
+                          print('Expected route:',page.url.split('?')[0]==endpoint,'Login prompt:',any(x in body for x in ['扫码登录','验证码登录','登录抖音']),'Verification:',any(x in body for x in ['安全验证','完成验证','访问受限']),'Empty:',not body.strip())
+                      except Exception:
+                          print('Body unavailable')
+                          continue
+                      if label=='chat':
+                          tab=page.locator('xpath=//*[@id="sub-app"]/div/div/div[1]/div[2]')
+                          print('Original tab visible:',tab.first.is_visible())
+                          friends=page.get_by_text('好友',exact=True)
+                          print('Friend tabs:',friends.count())
+                          if friends.count()==1 and friends.is_visible():
+                              friends.click()
+                              time.sleep(4)
+                          names=page.locator('span[class*="item-header-name-"]').all_inner_texts()
+                          print('Visible names:',len(names),'Matches on first screen:',len(targets.intersection(names)))
+                  b.close()
+          try:
+              check()
+          except Exception as e:
+              print('Check stopped:',type(e).__name__)
+              sys.exit(1)
       - name: Send daily quotes
+        if: inputs.diagnose != true
         env:
           USER_DATA: ${{ secrets.USER_DATA }}
         run: |
