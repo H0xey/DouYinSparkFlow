@@ -62,7 +62,7 @@ jobs:
                   c = b.new_context()
                   url = 'https://creator.douyin.com/'
                   chat = url + 'creator-micro/data/following/chat'
-                  for label, endpoint in [('chat', chat), ('web', 'https://www.douyin.com/chat')]:
+                  for label, endpoint in [('chat', chat)]:
                       if label == 'chat':
                           c.add_cookies(user['cookies'])
                           print('Session cookie present:', any(x['name'] in ('sessionid','sessionid_ss') for x in c.cookies(chat)))
@@ -93,15 +93,15 @@ jobs:
                           except Exception:
                               print('Frame unavailable')
                       if label=='chat':
+                          exact=[page.get_by_text(n,exact=True) for n in targets]
+                          unique=[x for x in exact if x.count()==1 and x.is_visible()]
+                          print('Unique visible labels:',len(unique))
+                          if unique:
+                              print('Row structure:',unique[0].evaluate('''el=>{let out=[];for(let i=0;i<7&&el;i++,el=el.parentElement)out.push([el.tagName,Array.from(el.classList).filter(c=>/^[a-zA-Z_-]{1,50}$/.test(c)).slice(0,3)]);return out}'''))
+                          print('Editors:',page.locator('textarea,[contenteditable=true]').count())
+                          print('Mutual label count:',page.get_by_text('互关',exact=True).count())
                           tab=page.locator('xpath=//*[@id="sub-app"]/div/div/div[1]/div[2]')
                           print('Original tab visible:',tab.first.is_visible())
-                          friends=page.get_by_text('好友',exact=True)
-                          print('Friend tabs:',friends.count())
-                          if friends.count()==1 and friends.is_visible():
-                              friends.click()
-                              time.sleep(4)
-                          names=page.locator('span[class*="item-header-name-"]').all_inner_texts()
-                          print('Visible names:',len(names),'Matches on first screen:',len(targets.intersection(names)))
                   b.close()
           try:
               check()
