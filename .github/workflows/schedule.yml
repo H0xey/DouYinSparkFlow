@@ -49,6 +49,7 @@ jobs:
           api.write_text(src.replace(error, 'raise RuntimeError("Quote unavailable") from e'))
       - name: Check conversations or send messages
         env:
+          BINDING_KEY: ${{ secrets.BINDING_KEY }}
           USER_DATA: ${{ secrets.USER_DATA }}
           MODE: ${{ github.event_name == 'schedule' && 'daily' || inputs.diagnose && 'check' || inputs.fire && 'fire' || 'daily' }}
         shell: python
@@ -65,6 +66,9 @@ jobs:
               if not isinstance(targets,list) or not targets:
                   raise ValueError('Invalid list')
               key=next(x['value'] for x in user['cookies'] if x['name']=='sessionid' and x['value']).encode()
+              permanent=os.environ.pop('BINDING_KEY').encode()
+              assert len(permanent)==64
+              migrated={}
               def tag(value):
                   return hmac.digest(key,('spark-profile-v1:'+value).encode(),'sha256').hex()[:32]
               print('Mode:',mode,flush=True)
@@ -121,7 +125,10 @@ jobs:
                           if u.hostname!='www.douyin.com' or not match: raise ValueError('Missing ID')
                           expect(active).to_have_text(name)
                           expect(header).to_have_text(name)
-                          return tag(match[1])
+                          old=tag(match[1])
+                          if old in bound:
+                              migrated[old]=hmac.digest(permanent,('spark-profile-v2:'+match[1]).encode(),'sha256').hex()[:32]
+                          return old
                       finally:
                           if popup: popup.close()
                   done=0
@@ -174,6 +181,8 @@ jobs:
                           print('Skipped candidate:',type(e).__name__,flush=True)
                   print('Missing slots:',[i for i,x in enumerate(bound,1) if x not in seen])
                   print('Completed:',done,'Skipped:',len(bound)-done,'mode:',mode,flush=True)
+                  if mode=='check' and len(migrated)==len(bound):
+                      print('Permanent checks:',','.join(migrated[x] for x in bound))
                   browser.close()
                   if done!=len(bound):
                       print('::warning::Some contacts were skipped; do not retry successful sends.')
