@@ -58,7 +58,7 @@ jobs:
           def run():
               user, = json.loads(os.environ.pop('USER_DATA'))
               targets = user['targets']
-              if len(targets)!=10 or len(set(targets))!=10 or not all(targets):
+              if not isinstance(targets,list) or not targets:
                   raise ValueError('Invalid list')
               print('Mode:',mode,flush=True)
               with sync_playwright() as p:
@@ -73,43 +73,12 @@ jobs:
                   rows.first.wait_for(timeout=45000)
                   def row(name):
                       return rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
-                  for _ in range(12):
-                      counts=[row(n).count() for n in targets]
-                      if counts==[1]*10: break
-                      time.sleep(1)
-                  print('Unique matches:',counts.count(1),flush=True)
-                  if counts!=[1]*10: raise ValueError('Incomplete match')
                   header=page.locator('.RightPanelHeadertitle')
                   editor=page.locator('.messageEditorinputArea[contenteditable=true]')
-                  if mode=='check':
-                      def inspect(loc):
-                          return loc.evaluate('''el=>[el,...el.querySelectorAll('*')].slice(0,90).map(x=>[x.tagName,Array.from(x.classList).filter(v=>/^[a-zA-Z_-]{1,55}$/.test(v)).slice(0,1),x.getAttributeNames().filter(v=>/^(data-.*id|href|id|title|role|data-key)$/.test(v)),getComputedStyle(x).cursor==='pointer']).filter(x=>x[1].length||x[2].length)''')
-                      print('Row:',inspect(rows.first.locator('xpath=ancestor::div[contains(@class,"conversationConversationItemwrapper")][1]')))
-                      name=next(n for n in targets if row(n).count()==1)
-                      row(name).click()
-                      expect(header).to_have_text(name)
-                      time.sleep(2)
-                      panel=page.locator('.RightPanelHeaderinfoContainer').first
-                      print('Header:',inspect(panel))
-                      def markers():
-                          print('Profile links',page.locator('a[href*="/user/"]').count(),'number label',page.get_by_text(re.compile('抖音号[：:]')).count(),'URL contains ID',bool(re.search('[0-9]{8,}',page.url)))
-                      markers()
-                      header.hover()
-                      time.sleep(2)
-                      markers()
-                      if header.evaluate("el=>getComputedStyle(el).cursor==='pointer'"):
-                          header.click()
-                          time.sleep(3)
-                          markers()
-                          print('New profile page',any(re.match(r'https://www[.]douyin[.]com/user/[^/?]+',v.url) for v in ctx.pages))
-                      return
-                  for i,name in enumerate(targets,1):
-                      print('Opening conversation',i,flush=True)
-                      row(name).click()
-                      expect(header).to_have_text(name,timeout=10000)
-                      expect(editor).to_be_editable(timeout=10000)
-                      if mode=='check':
-                          continue
+                  def send_checked(current):
+                      expect(header).to_have_text(current,timeout=7000)
+                      expect(editor).to_be_editable(timeout=7000)
+                      if mode=='check': return
                       if mode=='fire':
                           message='🔥'
                       elif mode=='daily':
@@ -119,17 +88,31 @@ jobs:
                           raise ValueError('Unexpected mode')
                       if not message or editor.inner_text().strip():
                           raise ValueError('Draft or missing message')
-                      expect(header).to_have_text(name)
+                      expect(header).to_have_text(current)
                       editor.click()
                       page.keyboard.insert_text(message)
                       expect(editor).to_have_text(message)
-                      expect(header).to_have_text(name)
+                      expect(header).to_have_text(current)
                       editor.press('Enter')
                       expect(editor).to_have_text('')
-                      print('Submitted',i,flush=True)
                       time.sleep(2)
-                  print('Completed:',len(targets),'mode:',mode,flush=True)
+                  done=0
+                  for i,name in enumerate(targets,1):
+                      try:
+                          if not name or targets.count(name)!=1: raise ValueError()
+                          candidate=row(name)
+                          expect(candidate).to_have_count(1,timeout=4000)
+                          candidate.click()
+                          send_checked(name)
+                          done+=1
+                      except Exception as e:
+                          print('Skipped slot',i,type(e).__name__,flush=True)
+                  print('Completed:',done,'Skipped:',len(targets)-done,'mode:',mode,flush=True)
                   browser.close()
+                  if done!=len(targets):
+                      print('::warning::Some contacts were skipped; do not retry successful sends.')
+                  if not done: sys.exit(1)
+
           try:
               run()
           except Exception as e:
