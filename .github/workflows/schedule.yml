@@ -1,41 +1,41 @@
 name: DouYin Spark Flow Schedule Run
 on:
-  workflow_dispatch: # 允许手动触发
-  schedule: # 定时任务
-    - cron: "0 13 * * *" # 每天 13:00 UTC（对应北京时间 21:00）
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * *' # 北京时间每天 08:00
+permissions:
+  contents: read
 jobs:
   run-main:
-    timeout-minutes: 20
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: user-data
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.11'
-    - name: Test Douyin Accessibility
-      run: |
-        curl -I https://creator.douyin.com/
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-    - name: Ensure browsers are installed
-      run: playwright install chromium --with-deps --only-shell
-    - name: Run DouYin Spark Flow
-      env:
-        USER_DATA: ${{ secrets.USER_DATA }}
-      run: python main.py --doTask
-    - uses: actions/upload-artifact@v4
-      if: ${{ !cancelled() }}
-      with:
-        name: run-logs
-        path: logs/
-  workflow-keepalive:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - uses: liskin/gh-workflow-keepalive@v1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: playwright install chromium --with-deps --only-shell
+      - name: Configure literature and poetry
+        shell: python
+        run: |
+          import json, pathlib
+          path = pathlib.Path('config.json')
+          cfg = json.loads(path.read_text())
+          cfg.update(messageTemplate='[API]', hitokotoTypes=['文学', '诗词'], happyNewYear={'enabled': False})
+          path.write_text(json.dumps(cfg, ensure_ascii=False))
+          api = pathlib.Path('utils/hitokoto.py')
+          src = api.read_text()
+          error = 'return "[error] 无法获取一言内容"'
+          if error not in src:
+              raise RuntimeError('Review updated quote handler')
+          api.write_text(src.replace(error, 'raise RuntimeError("Quote unavailable") from e'))
+      - name: Send daily quotes
+        env:
+          USER_DATA: ${{ secrets.USER_DATA }}
+        run: |
+          test -n "$USER_DATA" || exit 1
+          python main.py --doTask >/dev/null 2>&1
