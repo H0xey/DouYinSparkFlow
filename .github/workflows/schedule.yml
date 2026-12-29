@@ -108,8 +108,8 @@ jobs:
                   active=page.locator('.conversationConversationItemcurConversation .conversationConversationItemtitle')
                   def profile_id(candidate,name):
                       candidate.click(timeout=4000)
-                      expect(active).to_have_text(name,timeout=4500)
-                      expect(header).to_have_text(name,timeout=4500)
+                      expect(active).to_have_text(name,timeout=8000)
+                      expect(header).to_have_text(name,timeout=8000)
                       popup=None
                       try:
                           with page.expect_popup(timeout=5500) as newtab:
@@ -128,21 +128,34 @@ jobs:
                   seen=set()
                   attempted=set()
                   time.sleep(3)
-                  initial=rows.all_inner_texts()
+                  initial=rows.all_text_contents()
+                  print('Loaded rows:',len(initial),flush=True)
                   hints=targets if mode!='check' else targets[1:]
                   known=[n for n in hints if n in initial]
                   # A missing nickname may have changed. Check only loaded rows, never search globally.
                   extra=[n for n in initial if n not in hints][:20] if len(known)<len(bound) else []
                   ordered=list(dict.fromkeys(known+extra))
+                  print('Priority:',len(known),'Fallback:',len(extra),flush=True)
                   for name in ordered:
                       if len(seen)==len(bound): break
                       if not name or name in attempted: continue
                       attempted.add(name)
                       try:
                           candidate=rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
-                          if candidate.count()!=1: continue
-                          fingerprint=profile_id(candidate,name)
-                          if fingerprint not in bound or fingerprint in seen: continue
+                          if candidate.count()!=1:
+                              print('Not unique',flush=True)
+                              continue
+                          for trial in range(2):
+                              try:
+                                  fingerprint=profile_id(candidate,name)
+                                  break
+                              except Exception as err:
+                                  print('Profile check:',type(err).__name__,'line',err.__traceback__.tb_next.tb_lineno,flush=True)
+                                  if trial: raise
+                                  time.sleep(2)
+                          if fingerprint not in bound or fingerprint in seen:
+                              print('Unlisted or duplicate profile',flush=True)
+                              continue
                           seen.add(fingerprint)
                           slot=bound.index(fingerprint)+1
                           print('Verified slot',slot,'by ID',flush=True)
