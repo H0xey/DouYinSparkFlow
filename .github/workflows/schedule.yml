@@ -44,84 +44,72 @@ jobs:
           if error not in src:
               raise RuntimeError('Review updated quote handler')
           api.write_text(src.replace(error, 'raise RuntimeError("Quote unavailable") from e'))
-      - name: Read-only connection check
-        if: inputs.diagnose == true
+      - name: Check conversations or send messages
         env:
           USER_DATA: ${{ secrets.USER_DATA }}
+          MODE: ${{ github.event_name == 'schedule' && 'daily' || inputs.diagnose && 'check' || inputs.fire && 'fire' || 'daily' }}
         shell: python
         run: |
           import json, os, re, sys, time
-          from playwright.sync_api import sync_playwright
-          sys.tracebacklimit = 0
-          def check():
+          from playwright.sync_api import sync_playwright, expect
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
+          mode = os.environ['MODE']
+          def run():
               user, = json.loads(os.environ.pop('USER_DATA'))
-              targets = set(user['targets'])
-              print('Distinct targets:', len(targets), flush=True)
+              targets = user['targets']
+              if len(targets)!=10 or len(set(targets))!=10 or not all(targets):
+                  raise ValueError('Invalid list')
+              print('Mode:',mode,flush=True)
               with sync_playwright() as p:
-                  b = p.chromium.launch()
-                  c = b.new_context()
-                  url = 'https://creator.douyin.com/'
-                  chat = url + 'creator-micro/data/following/chat'
-                  for label, endpoint in [('chat', chat)]:
-                      if label == 'chat':
-                          c.add_cookies(user['cookies'])
-                          print('Session cookie present:', any(x['name'] in ('sessionid','sessionid_ss') for x in c.cookies(chat)))
-                      page = c.new_page()
-                      page.set_default_timeout(8000)
-                      page.on('response', lambda r: print('document HTTP',r.status) if r.request.is_navigation_request() and r.frame == page.main_frame else None)
-                      print('Checking',label,flush=True)
-                      try:
-                          page.goto(endpoint, wait_until='domcontentloaded',timeout=30000)
-                          print('DOM ready')
-                          page.locator('.conversationConversationItemtitle').first.wait_for(timeout=35000)
-                          print('Load complete')
-                      except Exception as e:
-                          print('Navigation:',type(e).__name__,re.findall('net::ERR_[A-Z_]+',str(e))[:1])
-                      time.sleep(3)
-                      try:
-                          body=page.locator('body').inner_text(timeout=4000)
-                          print('Expected route:',page.url.split('?')[0]==endpoint,'Login prompt:',any(x in body for x in ['扫码登录','验证码登录','登录抖音']),'Verification:',any(x in body for x in ['安全验证','完成验证','访问受限']),'Empty:',not body.strip())
-                      except Exception:
-                          print('Body unavailable')
+                  browser=p.chromium.launch()
+                  ctx=browser.new_context()
+                  ctx.add_cookies(user['cookies'])
+                  page=ctx.new_page()
+                  page.set_default_timeout(10000)
+                  print('Opening chat',flush=True)
+                  page.goto('https://creator.douyin.com/creator-micro/data/following/chat',wait_until='domcontentloaded',timeout=45000)
+                  rows=page.locator('.conversationConversationItemtitle')
+                  rows.first.wait_for(timeout=45000)
+                  def row(name):
+                      return rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
+                  for _ in range(12):
+                      counts=[row(n).count() for n in targets]
+                      if counts==[1]*10: break
+                      time.sleep(1)
+                  print('Unique matches:',counts.count(1),flush=True)
+                  if counts!=[1]*10: raise ValueError('Incomplete match')
+                  header=page.locator('.RightPanelHeadertitle')
+                  editor=page.locator('.messageEditorinputArea[contenteditable=true]')
+                  for i,name in enumerate(targets,1):
+                      print('Opening conversation',i,flush=True)
+                      row(name).click()
+                      expect(header).to_have_text(name,timeout=10000)
+                      expect(editor).to_be_editable(timeout=10000)
+                      if mode=='check':
                           continue
-                      print('Frames:',len(page.frames),'Body length:',len(body),'Target text matches:',sum(n in body for n in targets))
-                      for f in page.frames[:6]:
-                          try:
-                              txt=f.locator('body').inner_text(timeout=2000)
-                              terms='登录 扫码 验证 消息管理 私信管理 好友 朋友 粉丝 关注 互关 联系人 会话 消息 暂无 搜索 加载 失败 刷新 访问 受限 异常 版本 升级 下线 迁移 网络 无权限 权限 404 不存在 创作者中心 重新 绑定 安全 账号 同意'.split()
-                              print('Page indicators:',[word for word in terms if word in txt], 'Items:',f.locator('li').count(),'Matched:',sum(n in txt for n in targets))
-                          except Exception:
-                              print('Frame unavailable')
-                      if label=='chat':
-                          exact=[page.get_by_text(n,exact=True) for n in targets]
-                          unique=[x for x in exact if x.count()==1 and x.is_visible()]
-                          print('Unique visible labels:',len(unique))
-                          if unique:
-                              print('Row structure:',unique[0].evaluate('''el=>{let out=[];for(let i=0;i<7&&el;i++,el=el.parentElement)out.push([el.tagName,Array.from(el.classList).filter(c=>/^[a-zA-Z_-]{1,50}$/.test(c)).slice(0,3)]);return out}'''))
-                          rows=page.locator('.conversationConversationItemtitle')
-                          names=rows.all_inner_texts()
-                          chosen=next(n for n in user['targets'] if names.count(n)==1)
-                          print('Exact rows:',sum(names.count(n)==1 for n in targets))
-                          rows.nth(names.index(chosen)).click()
-                          time.sleep(5)
-                          for item in (page.get_by_text(chosen,exact=True).all()+page.locator('textarea,[contenteditable=true],input:visible').all())[:10]:
-                              print('Detail:',item.evaluate('''el=>{let out=[];for(let i=0;i<5&&el;i++,el=el.parentElement)out.push([el.tagName,Array.from(el.classList).filter(c=>/^[a-zA-Z_-]{1,50}$/.test(c)).slice(0,3)]);return out}'''))
-                          print('Mutual label count:',page.get_by_text('互关',exact=True).count())
-                          tab=page.locator('xpath=//*[@id="sub-app"]/div/div/div[1]/div[2]')
-                          print('Original tab visible:',tab.first.is_visible())
-                  b.close()
+                      if mode=='fire':
+                          message='🔥'
+                      elif mode=='daily':
+                          from core.msg_builder import build_message
+                          message=' '.join(build_message().split())
+                      else:
+                          raise ValueError('Unexpected mode')
+                      if not message or editor.inner_text().strip():
+                          raise ValueError('Draft or missing message')
+                      expect(header).to_have_text(name)
+                      editor.click()
+                      page.keyboard.insert_text(message)
+                      expect(editor).to_have_text(message)
+                      expect(header).to_have_text(name)
+                      editor.press('Enter')
+                      expect(editor).to_have_text('')
+                      print('Submitted',i,flush=True)
+                      time.sleep(2)
+                  print('Completed:',len(targets),'mode:',mode,flush=True)
+                  browser.close()
           try:
-              check()
+              run()
           except Exception as e:
-              print('Check stopped:',type(e).__name__)
+              print('Stopped:',type(e).__name__, 'line:',e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else 0)
               sys.exit(1)
-      - name: Send daily quotes
-        if: inputs.diagnose != true
-        env:
-          USER_DATA: ${{ secrets.USER_DATA }}
-        run: |
-          test -n "$USER_DATA" || exit 1
-          if [ "${{ inputs.fire }}" = true ]; then
-            python -c 'import json,os; data=json.loads(os.environ["USER_DATA"]); assert len(data)==1 and len(data[0]["targets"])==len(set(data[0]["targets"]))==10'
-          fi
-          python main.py --doTask >/dev/null 2>&1
