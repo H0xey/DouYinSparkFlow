@@ -14,6 +14,9 @@ on:
     - cron: '0 0 * * *' # 北京时间每天 08:00
 permissions:
   contents: read
+concurrency:
+  group: spark-contact-run
+  cancel-in-progress: false
 jobs:
   run-main:
     runs-on: ubuntu-22.04
@@ -75,6 +78,10 @@ jobs:
                   page.goto('https://creator.douyin.com/creator-micro/data/following/chat',wait_until='domcontentloaded',timeout=45000)
                   rows=page.locator('.conversationConversationItemtitle')
                   rows.first.wait_for(timeout=45000)
+                  bound='3993d0d02f3e231019d89fad72dd482d,01336517ae7077a0b92a17a2314df2aa,0980faf5ea7819b580ab3ba2d876bd9d,72ae8d1209dec1a9f0718b0c88c66bdf,ecb4a713604ceddb1e2bbc428fe7c63a,9ae1e3c05321d4fdb3dc28d78ed26653,7fde7052ec0c9ebf29ef21d0c99b3f09,7d5c194c0d849b8de6478e74cb502c8d,de2c8ddd3eabdcb5c49a0ac2e1180520,81f066c4ee4cf0bd99db3538ccd8922b'.split(',')
+                  if tag('key-check')!='3bc55bcc67d7cce9d66beef20fecb9c2' or len(set(bound))!=10:
+                      print('::error::Login changed or binding incomplete. Rebind before sending.')
+                      sys.exit(1)
                   header=page.locator('.RightPanelHeadertitle')
                   editor=page.locator('.messageEditorinputArea[contenteditable=true]')
                   def send_checked(current):
@@ -117,36 +124,37 @@ jobs:
                           return tag(match[1])
                       finally:
                           if popup: popup.close()
-                  if mode=='check':
-                      time.sleep(3)
-                      tags=[]
-                      for i,n in enumerate(targets,1):
-                          try:
-                              r=rows.filter(has_text=re.compile('^'+re.escape(n)+'$'))
-                              if r.count()!=1: raise ValueError('Ambiguous')
-                              tags.append(profile_id(r,n))
-                          except Exception as e:
-                              print('Unbound slot',i,type(e).__name__,flush=True)
-                              tags.append(None)
-                      print('Distinct verified profiles:',len(set(tags)-{None}))
-                      if len(set(tags)-{None})==10:
-                          print('Binding checks:',','.join(tags))
-                          print('Key check:',tag('key-check'))
-                      return
                   done=0
-                  for i,name in enumerate(targets,1):
+                  seen=set()
+                  attempted=set()
+                  time.sleep(3)
+                  initial=rows.all_inner_texts()
+                  hints=targets if mode!='check' else targets[1:]
+                  known=[n for n in hints if n in initial]
+                  # A missing nickname may have changed. Check only loaded rows, never search globally.
+                  extra=[n for n in initial if n not in hints][:20] if len(known)<len(bound) else []
+                  ordered=list(dict.fromkeys(known+extra))
+                  for name in ordered:
+                      if len(seen)==len(bound): break
+                      if not name or name in attempted: continue
+                      attempted.add(name)
                       try:
-                          if not name or targets.count(name)!=1: raise ValueError()
                           candidate=rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
-                          expect(candidate).to_have_count(1,timeout=4000)
-                          candidate.click()
+                          if candidate.count()!=1: continue
+                          fingerprint=profile_id(candidate,name)
+                          if fingerprint not in bound or fingerprint in seen: continue
+                          seen.add(fingerprint)
+                          slot=bound.index(fingerprint)+1
+                          print('Verified slot',slot,'by ID',flush=True)
+                          expect(active).to_have_text(name)
                           send_checked(name)
                           done+=1
                       except Exception as e:
-                          print('Skipped slot',i,type(e).__name__,flush=True)
-                  print('Completed:',done,'Skipped:',len(targets)-done,'mode:',mode,flush=True)
+                          print('Skipped candidate:',type(e).__name__,flush=True)
+                  print('Missing slots:',[i for i,x in enumerate(bound,1) if x not in seen])
+                  print('Completed:',done,'Skipped:',len(bound)-done,'mode:',mode,flush=True)
                   browser.close()
-                  if done!=len(targets):
+                  if done!=len(bound):
                       print('::warning::Some contacts were skipped; do not retry successful sends.')
                   if not done: sys.exit(1)
 
