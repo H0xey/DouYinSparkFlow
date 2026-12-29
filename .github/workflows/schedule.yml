@@ -95,15 +95,27 @@ jobs:
                       raise ValueError('Empty or duplicate contact list')
                   header=page.locator('.RightPanelHeadertitle')
                   editor=page.locator('.messageEditorinputArea[contenteditable=true]')
+                  def editor_text():
+                      return editor.evaluate("""el => {
+                        const copy = el.cloneNode(true);
+                        for (const leaf of copy.querySelectorAll('span[data-enter][data-string][data-leaf]')) {
+                          if (!leaf.children.length && leaf.textContent.length <= 1) leaf.remove();
+                        }
+                        return copy.textContent.trim();
+                      }""")
+
+                  def wait_for_editor_text(expected):
+                      deadline=time.monotonic()+5
+                      while time.monotonic()<deadline:
+                          if editor_text()==expected: return
+                          time.sleep(0.15)
+                      raise ValueError('Editor did not reach expected state')
+
                   def send_checked(current):
                       expect(header).to_have_text(current,timeout=7000)
                       expect(editor).to_be_editable(timeout=7000)
                       if mode=='check':
-                          print('Editor structure:',editor.evaluate("""el => [...el.querySelectorAll('*')].slice(0,14).map(x=>({
-                            tag:x.tagName, classes:[...x.classList].filter(c=>/^[a-zA-Z_-]{1,64}$/.test(c)),
-                            keys:x.getAttributeNames().filter(k=>/^(data-|aria-|contenteditable|role)/.test(k)),
-                            editable:x.getAttribute('contenteditable'), len:x.textContent.trim().length
-                          }))"""),flush=True)
+                          print('Editor ready' if not editor_text() else 'Editor has draft',flush=True)
                           return
                       if mode=='fire':
                           message='🔥'
@@ -115,15 +127,17 @@ jobs:
                               message=' '.join(build_message().split())
                       else:
                           raise ValueError('Unexpected mode')
-                      if not message or editor.inner_text().strip():
-                          raise ValueError('Draft or missing message')
+                      if not message: raise ValueError('Missing message')
+                      if editor_text():
+                          print('Draft present; skipped',flush=True)
+                          raise ValueError('Existing draft')
                       expect(header).to_have_text(current)
                       editor.click()
                       page.keyboard.insert_text(message)
-                      expect(editor).to_have_text(message)
+                      wait_for_editor_text(message)
                       expect(header).to_have_text(current)
                       editor.press('Enter')
-                      expect(editor).to_have_text('')
+                      wait_for_editor_text('')
                       time.sleep(2)
                   active=page.locator('.conversationConversationItemcurConversation .conversationConversationItemtitle')
                   def profile_id(candidate,name):
