@@ -137,25 +137,7 @@ jobs:
                   for i,name in enumerate(targets,1):
                       try:
                           if not name or targets.count(name)!=1: raise ValueError()
-                          candidate=rows.filter(has_text=re.compile('^'+re.escape(name)+'
-                          expect(candidate).to_have_count(1,timeout=4000)
-                          candidate.click()
-                          send_checked(name)
-                          done+=1
-                      except Exception as e:
-                          print('Skipped slot',i,type(e).__name__,flush=True)
-                  print('Completed:',done,'Skipped:',len(targets)-done,'mode:',mode,flush=True)
-                  browser.close()
-                  if done!=len(targets):
-                      print('::warning::Some contacts were skipped; do not retry successful sends.')
-                  if not done: sys.exit(1)
-
-          try:
-              run()
-          except Exception as e:
-              print('Stopped:',type(e).__name__, 'line:',e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else 0)
-              sys.exit(1)
-))
+                          candidate=rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
                           expect(candidate).to_have_count(1,timeout=4000)
                           candidate.click()
                           send_checked(name)
