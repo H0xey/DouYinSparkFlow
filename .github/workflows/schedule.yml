@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   run-main:
-    runs-on: ${{ inputs.diagnose && 'ubuntu-22.04' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     environment: user-data
     steps:
@@ -50,7 +50,8 @@ jobs:
           MODE: ${{ github.event_name == 'schedule' && 'daily' || inputs.diagnose && 'check' || inputs.fire && 'fire' || 'daily' }}
         shell: python
         run: |
-          import json, os, re, sys, time
+          import json, os, re, sys, time, hashlib, hmac
+          from urllib.parse import urlsplit
           from playwright.sync_api import sync_playwright, expect
           from pathlib import Path
           sys.path.insert(0,str(Path.cwd()))
@@ -60,6 +61,9 @@ jobs:
               targets = user['targets']
               if not isinstance(targets,list) or not targets:
                   raise ValueError('Invalid list')
+              key=next(x['value'] for x in user['cookies'] if x['name']=='sessionid' and x['value']).encode()
+              def tag(value):
+                  return hmac.digest(key,('spark-profile-v1:'+value).encode(),'sha256').hex()[:32]
               print('Mode:',mode,flush=True)
               with sync_playwright() as p:
                   browser=p.chromium.launch()
@@ -71,8 +75,6 @@ jobs:
                   page.goto('https://creator.douyin.com/creator-micro/data/following/chat',wait_until='domcontentloaded',timeout=45000)
                   rows=page.locator('.conversationConversationItemtitle')
                   rows.first.wait_for(timeout=45000)
-                  def row(name):
-                      return rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
                   header=page.locator('.RightPanelHeadertitle')
                   editor=page.locator('.messageEditorinputArea[contenteditable=true]')
                   def send_checked(current):
@@ -96,35 +98,64 @@ jobs:
                       editor.press('Enter')
                       expect(editor).to_have_text('')
                       time.sleep(2)
+                  active=page.locator('.conversationConversationItemcurConversation .conversationConversationItemtitle')
+                  def profile_id(candidate,name):
+                      candidate.click(timeout=4000)
+                      expect(active).to_have_text(name,timeout=4500)
+                      expect(header).to_have_text(name,timeout=4500)
+                      popup=None
+                      try:
+                          with page.expect_popup(timeout=5500) as newtab:
+                              header.click(timeout=3500)
+                          popup=newtab.value
+                          popup.wait_for_url(re.compile(r'^https://www[.]douyin[.]com/user/[^/?#]+'),wait_until='commit',timeout=8000)
+                          u=urlsplit(popup.url)
+                          match=re.fullmatch('/user/([a-zA-Z0-9_=-]{8,})/?',u.path)
+                          if u.hostname!='www.douyin.com' or not match: raise ValueError('Missing ID')
+                          expect(active).to_have_text(name)
+                          expect(header).to_have_text(name)
+                          return tag(match[1])
+                      finally:
+                          if popup: popup.close()
                   if mode=='check':
-                      def inspect(loc):
-                          return loc.evaluate('''el=>[el,...el.querySelectorAll('*')].slice(0,90).map(x=>[x.tagName,Array.from(x.classList).filter(v=>/^[a-zA-Z_-]{1,55}$/.test(v)).slice(0,1),x.getAttributeNames().filter(v=>/^(data-.*id|href|id|title|role|data-key)$/.test(v)),getComputedStyle(x).cursor==='pointer']).filter(x=>x[1].length||x[2].length)''')
-                      print('Row:',inspect(rows.first.locator('xpath=ancestor::div[contains(@class,"conversationConversationItemwrapper")][1]')))
-                      name=next(n for n in targets if row(n).count()==1)
-                      row(name).click()
-                      expect(header).to_have_text(name)
-                      time.sleep(2)
-                      panel=page.locator('.RightPanelHeaderinfoContainer').first
-                      print('Header:',inspect(panel))
-                      def markers():
-                          print('Profile links',page.locator('a[href*="/user/"]').count(),'number label',page.get_by_text(re.compile('抖音号[：:]')).count(),'URL contains ID',bool(re.search('[0-9]{8,}',page.url)))
-                      markers()
-                      header.hover()
-                      time.sleep(2)
-                      markers()
-                      if header.evaluate("el=>getComputedStyle(el).cursor==='pointer'"):
-                          header.click()
-                          time.sleep(3)
-                          markers()
-                          print('New profile page',any(re.match(r'https://www[.]douyin[.]com/user/[^/?]+',v.url) for v in ctx.pages))
-                      for v in ctx.pages:
-                          print('Profile route:',bool(re.search('/user/[^/?]+',v.url)))
+                      time.sleep(3)
+                      tags=[]
+                      for i,n in enumerate(targets,1):
+                          try:
+                              r=rows.filter(has_text=re.compile('^'+re.escape(n)+'$'))
+                              if r.count()!=1: raise ValueError('Ambiguous')
+                              tags.append(profile_id(r,n))
+                          except Exception as e:
+                              print('Unbound slot',i,type(e).__name__,flush=True)
+                              tags.append(None)
+                      print('Distinct verified profiles:',len(set(tags)-{None}))
+                      if len(set(tags)-{None})==10:
+                          print('Binding checks:',','.join(tags))
+                          print('Key check:',tag('key-check'))
                       return
                   done=0
                   for i,name in enumerate(targets,1):
                       try:
                           if not name or targets.count(name)!=1: raise ValueError()
-                          candidate=row(name)
+                          candidate=rows.filter(has_text=re.compile('^'+re.escape(name)+'
+                          expect(candidate).to_have_count(1,timeout=4000)
+                          candidate.click()
+                          send_checked(name)
+                          done+=1
+                      except Exception as e:
+                          print('Skipped slot',i,type(e).__name__,flush=True)
+                  print('Completed:',done,'Skipped:',len(targets)-done,'mode:',mode,flush=True)
+                  browser.close()
+                  if done!=len(targets):
+                      print('::warning::Some contacts were skipped; do not retry successful sends.')
+                  if not done: sys.exit(1)
+
+          try:
+              run()
+          except Exception as e:
+              print('Stopped:',type(e).__name__, 'line:',e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else 0)
+              sys.exit(1)
+))
                           expect(candidate).to_have_count(1,timeout=4000)
                           candidate.click()
                           send_checked(name)
