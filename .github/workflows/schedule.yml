@@ -1,6 +1,11 @@
 name: DouYin Spark Flow Schedule Run
 on:
   workflow_dispatch:
+    inputs:
+      fire:
+        description: '本次只发送一个 🔥'
+        type: boolean
+        default: false
   schedule:
     - cron: '0 0 * * *' # 北京时间每天 08:00
 permissions:
@@ -26,6 +31,8 @@ jobs:
           path = pathlib.Path('config.json')
           cfg = json.loads(path.read_text())
           cfg.update(messageTemplate='[API]', hitokotoTypes=['文学', '诗词'], happyNewYear={'enabled': False})
+          if '${{ inputs.fire }}' == 'true':
+              cfg['messageTemplate'] = '🔥'
           path.write_text(json.dumps(cfg, ensure_ascii=False))
           api = pathlib.Path('utils/hitokoto.py')
           src = api.read_text()
@@ -38,4 +45,7 @@ jobs:
           USER_DATA: ${{ secrets.USER_DATA }}
         run: |
           test -n "$USER_DATA" || exit 1
+          if [ "${{ inputs.fire }}" = true ]; then
+            python -c 'import json,os; data=json.loads(os.environ["USER_DATA"]); assert len(data)==1 and len(data[0]["targets"])==len(set(data[0]["targets"]))==10'
+          fi
           python main.py --doTask >/dev/null 2>&1
