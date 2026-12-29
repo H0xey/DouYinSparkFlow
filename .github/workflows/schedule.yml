@@ -134,16 +134,24 @@ jobs:
                   known=[n for n in hints if n in initial]
                   # A missing nickname may have changed. Check only loaded rows, never search globally.
                   extra=[n for n in initial if n not in hints][:20] if len(known)<len(bound) else []
-                  ordered=list(dict.fromkeys(known+extra))
+                  def candidates():
+                      yield from (list(dict.fromkeys(initial[:20]+known)) if len(known)<len(bound) else known)
+                      if len(seen)==len(bound) or len(known)==len(bound): return
+                      print('Refreshing for ID lookup',flush=True)
+                      page.reload(wait_until='domcontentloaded',timeout=45000)
+                      rows.first.wait_for(timeout=45000)
+                      time.sleep(3)
+                      attempted.clear()
+                      yield from [x for x in rows.all_text_contents() if x not in known][:20]
                   print('Priority:',len(known),'Fallback:',len(extra),flush=True)
-                  for name in ordered:
+                  for name in candidates():
                       if len(seen)==len(bound): break
                       if not name or name in attempted: continue
                       attempted.add(name)
                       try:
                           candidate=rows.filter(has_text=re.compile('^'+re.escape(name)+'$'))
                           if candidate.count()!=1:
-                              print('Not unique',flush=True)
+                              print('Candidate count:',candidate.count(),flush=True)
                               continue
                           for trial in range(2):
                               try:
