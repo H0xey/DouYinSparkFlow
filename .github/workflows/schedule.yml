@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   run-main:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.diagnose && 'ubuntu-22.04' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     environment: user-data
     steps:
@@ -96,6 +96,30 @@ jobs:
                       editor.press('Enter')
                       expect(editor).to_have_text('')
                       time.sleep(2)
+                  if mode=='check':
+                      def inspect(loc):
+                          return loc.evaluate('''el=>[el,...el.querySelectorAll('*')].slice(0,90).map(x=>[x.tagName,Array.from(x.classList).filter(v=>/^[a-zA-Z_-]{1,55}$/.test(v)).slice(0,1),x.getAttributeNames().filter(v=>/^(data-.*id|href|id|title|role|data-key)$/.test(v)),getComputedStyle(x).cursor==='pointer']).filter(x=>x[1].length||x[2].length)''')
+                      print('Row:',inspect(rows.first.locator('xpath=ancestor::div[contains(@class,"conversationConversationItemwrapper")][1]')))
+                      name=next(n for n in targets if row(n).count()==1)
+                      row(name).click()
+                      expect(header).to_have_text(name)
+                      time.sleep(2)
+                      panel=page.locator('.RightPanelHeaderinfoContainer').first
+                      print('Header:',inspect(panel))
+                      def markers():
+                          print('Profile links',page.locator('a[href*="/user/"]').count(),'number label',page.get_by_text(re.compile('抖音号[：:]')).count(),'URL contains ID',bool(re.search('[0-9]{8,}',page.url)))
+                      markers()
+                      header.hover()
+                      time.sleep(2)
+                      markers()
+                      if header.evaluate("el=>getComputedStyle(el).cursor==='pointer'"):
+                          header.click()
+                          time.sleep(3)
+                          markers()
+                          print('New profile page',any(re.match(r'https://www[.]douyin[.]com/user/[^/?]+',v.url) for v in ctx.pages))
+                      for v in ctx.pages:
+                          print('Profile route:',bool(re.search('/user/[^/?]+',v.url)))
+                      return
                   done=0
                   for i,name in enumerate(targets,1):
                       try:
